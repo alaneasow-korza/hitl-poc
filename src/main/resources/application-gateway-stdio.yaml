@@ -1,0 +1,54 @@
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  ai:
+    mcp:
+      server:
+        enabled: true
+        # The single switch that flips the gateway to stdio mode. Spring AI's
+        # common autoconfig instantiates StdioServerTransportProvider and the
+        # WebMVC streamable/sse/stateless autoconfigs all skip themselves
+        # because they're guarded by McpServerStdioDisabledCondition.
+        stdio: true
+        name: rsa-hitl-gateway
+        version: 0.0.1
+        type: SYNC
+        request-timeout: 15m
+        instructions: >-
+          RSA-HITL Gateway (stdio mode). HITL enforcement point in front of the
+          backend calculator MCP server. Tools whose names start with
+          `calculator_*` are proxied to the backend; tools flagged in
+          agents-and-tools.json will pause for an MCP elicitation before being
+          forwarded. Spawned directly by Claude Desktop — no shim in the path.
+      client:
+        # Back-face is unchanged: stdio gateway still talks to the calculator
+        # backend over HTTP on :9001.
+        enabled: true
+        type: SYNC
+        name: rsa-hitl-gateway-stdio-client
+        version: 0.0.1
+        initialized: true
+        request-timeout: 15m
+        streamable-http:
+          connections:
+            calculator-backend:
+              url: http://localhost:9001
+              endpoint: /mcp
+
+rsa:
+  hitl:
+    elicitation:
+      timeout: 10m
+      min-timeout: 5s
+      max-timeout: 10m
+
+logging:
+  # stdout is reserved for MCP JSON-RPC frames. logback-gateway-stdio.xml routes
+  # everything to stderr + /tmp/gateway-stdio.log; we just keep the log levels
+  # consistent with the HTTP profile here.
+  config: classpath:logback-gateway-stdio.xml
+  level:
+    ai.korza.poc.gateway: INFO
+    io.modelcontextprotocol: DEBUG
+    org.springframework.ai.mcp: DEBUG

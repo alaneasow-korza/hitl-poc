@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logback config for the gateway in stdio mode.
+
+  stdout is reserved for MCP JSON-RPC frames Claude Desktop reads. Any log
+  line written to stdout will corrupt the protocol stream. So:
+    - Console appender targets System.err, never System.out
+    - Plus a file appender at /tmp/gateway-stdio.log for tailing during debug
+-->
+<configuration>
+    <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+        <target>System.err</target>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>/tmp/gateway-stdio.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>/tmp/gateway-stdio.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>5</maxHistory>
+            <totalSizeCap>100MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Spring AI MCP + the MCP SDK at DEBUG for protocol-level traces. -->
+    <logger name="io.modelcontextprotocol"     level="DEBUG"/>
+    <logger name="org.springframework.ai.mcp"  level="DEBUG"/>
+
+    <!-- Our gateway code at INFO. -->
+    <logger name="ai.korza.poc.gateway"        level="INFO"/>
+
+    <!-- Quiet down Spring Boot's startup chatter on stderr (file still has it). -->
+    <logger name="org.springframework.boot"    level="INFO"/>
+
+    <root level="INFO">
+        <appender-ref ref="STDERR"/>
+        <appender-ref ref="FILE"/>
+    </root>
+</configuration>

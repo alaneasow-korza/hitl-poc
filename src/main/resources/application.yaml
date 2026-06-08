@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: poc_rsa_hitl_final
+  ai:
+    mcp:
+      # Disable both starters by default. Profiles below flip the one(s) we want.
+      server:
+        enabled: false
+      client:
+        enabled: false
+
+logging:
+  level:
+    ai.korza.poc: INFO
+    io.modelcontextprotocol: INFO

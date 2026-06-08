@@ -1,0 +1,66 @@
+server:
+  port: 8080
+
+spring:
+  ai:
+    mcp:
+      server:
+        enabled: true
+        name: rsa-hitl-gateway
+        version: 0.0.1
+        type: SYNC
+        protocol: STREAMABLE
+        # MCP SDK's outbound request-timeout: how long the server waits for the
+        # client's response to elicitation/create / sampling / list-roots.
+        # MUST exceed `rsa.hitl.elicitation.max-timeout` below — otherwise the
+        # SDK gives up first and our FormApprovalProvider receives an
+        # ExecutionException (mapped to EXPIRED), even if the user is actively
+        # filling in the form. Default in Spring AI MCP 2.0.0-M8 is 20s.
+        request-timeout: 15m
+        streamable-http:
+          mcp-endpoint: /mcp
+        instructions: >-
+          RSA-HITL Gateway. HITL enforcement point in front of the backend
+          calculator MCP server. Tools whose names start with `calculator_*`
+          are proxied to the backend; tools flagged in agents-and-tools.json
+          will pause for an MCP elicitation before being forwarded.
+      client:
+        enabled: true
+        type: SYNC
+        name: rsa-hitl-gateway-client
+        version: 0.0.1
+        initialized: true
+        request-timeout: 15m
+        streamable-http:
+          connections:
+            calculator-backend:
+              url: http://localhost:9001
+              endpoint: /mcp
+
+# How long FormApprovalProvider waits for the client's elicitation response.
+# `timeout` is the desired wait; it is clamped into [min-timeout, max-timeout]
+# at config-load time, so an out-of-range value is corrected rather than
+# silently honoured. On expiry the tool call fails with a structured error
+# and the MCP session stays open — see FormApprovalProvider.
+rsa:
+  hitl:
+    elicitation:
+      timeout: 10m
+      min-timeout: 5s
+      max-timeout: 10m
+    approval:
+      # Base URL that the gateway uses when constructing URL-mode elicitation
+      # links. The terminal client opens this URL in the system browser; the
+      # browser POSTs back to /approve/{id} on the same host.
+      base-url: http://localhost:8080
+
+logging:
+  level:
+    ai.korza.poc.gateway: INFO
+    # Protocol-level traces: each incoming tools/call JSON-RPC request and the
+    # gateway's outbound calls to the backend are visible together. Combined
+    # with the gateway logs, this proves the proxy + HITL path is being
+    # exercised rather than the LLM hallucinating answers. Drop to INFO if
+    # too chatty.
+    io.modelcontextprotocol: DEBUG
+    org.springframework.ai.mcp: DEBUG

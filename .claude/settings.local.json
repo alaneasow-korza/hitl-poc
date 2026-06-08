@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(curl -s \"https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/\")",
+      "Bash(curl -s \"https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/2.0.0-M3/mcp-2.0.0-M3.pom\")",
+      "Bash(./mvnw -q -DskipTests compile)",
+      "Bash(unzip -p ~/.m2/repository/io/modelcontextprotocol/sdk/mcp-core/2.0.0-M3/mcp-core-2.0.0-M3-sources.jar io/modelcontextprotocol/spec/McpSchema.java)",
+      "Bash(awk '/class CallToolRequest|record CallToolRequest|public CallToolRequest\\\\\\(|@Deprecated/{print NR\": \"$0}')",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8080/actuator)",
+      "Bash(pkill -f \"spring-boot:run\")",
+      "Bash(jar tf *)",
+      "Bash(xargs -r kill -9)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -n '{hookSpecificOutput:{hookEventName:\"UserPromptSubmit\",additionalContext:\"Reminder: this repo enforces the coding-principles skill at .claude/skills/coding-principles/. For ANY code add/modify/refactor, consult it BEFORE writing (SOLID + the rsa-1 project-conventions: thin controllers, DTOs as records, constructor injection only, inject Clock, ApiError via GlobalExceptionHandler, ship MockMvc+unit tests) and verify the diff conforms AFTER. Skip only for read-only questions, docs-only edits, and conversational replies.\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  ai:
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY}
+      chat:
+        options:
+          model: claude-sonnet-4-6
+          max-tokens: 1024
+          temperature: 0.2
+    mcp:
+      server:
+        # Server starter is on the classpath because both runtimes share this
+        # module. Disable its annotation scanner on the client so it doesn't
+        # complain about "no tools / no elicitation" found here.
+        annotation-scanner:
+          enabled: false
+      client:
+        enabled: true
+        type: SYNC
+        name: rsa-hitl-cli
+        version: 0.0.1
+        initialized: true
+        # How long the client waits for the server's response to a tools/call.
+        # Must exceed rsa.hitl.elicitation.max-timeout on the server, because
+        # the server holds the tools/call response open while the user is
+        # filling in the elicitation form.
+        request-timeout: 15m
+        streamable-http:
+          connections:
+            gateway:
+              url: http://localhost:8080
+              endpoint: /mcp
+
+logging:
+  level:
+    ai.korza.poc.client: INFO
+    # Quiet down Spring AI/MCP startup chatter so the REPL stays readable.
+    org.springframework.ai: WARN
+    io.modelcontextprotocol: WARN

@@ -1,0 +1,22 @@
+server:
+  port: 9001
+
+spring:
+  ai:
+    mcp:
+      server:
+        enabled: true
+        name: rsa-hitl-calculator-backend
+        version: 0.0.1
+        type: SYNC
+        protocol: STREAMABLE
+        streamable-http:
+          mcp-endpoint: /mcp
+        instructions: >-
+          Calculator backend MCP server. Pure arithmetic tools — add /
+          subtract / multiply / divide. No HITL enforcement here; the
+          gateway in front of this server is the policy authority.
+
+logging:
+  level:
+    ai.korza.poc.calculator: INFO

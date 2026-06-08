@@ -1,0 +1,88 @@
+{
+  "formFieldCatalog": {
+    "reason": {
+      "type": "string",
+      "title": "Reason",
+      "description": "Why this operation is needed.",
+      "minLength": 3,
+      "maxLength": 200
+    },
+    "notifyEmail": {
+      "type": "string",
+      "title": "Notify email",
+      "description": "Address to copy on the outcome (optional).",
+      "format": "email"
+    },
+    "retentionDays": {
+      "type": "integer",
+      "title": "Keep result for (days)",
+      "minimum": 1,
+      "maximum": 90,
+      "default": 7
+    },
+    "confirm": {
+      "type": "boolean",
+      "title": "I confirm this operation",
+      "default": false
+    },
+    "environment": {
+      "type": "string",
+      "title": "Environment",
+      "enum": ["dev", "staging", "prod"],
+      "default": "dev"
+    },
+    "priority": {
+      "type": "string",
+      "title": "Priority",
+      "oneOf": [
+        { "const": "P1", "title": "Urgent" },
+        { "const": "P2", "title": "Normal" }
+      ],
+      "default": "P2"
+    },
+    "tags": {
+      "type": "array",
+      "title": "Tags",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "enum": ["audit", "retain", "share"]
+      }
+    },
+    "datasets": {
+      "type": "array",
+      "title": "Datasets affected",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "anyOf": [
+          { "const": "users",  "title": "Users table" },
+          { "const": "orders", "title": "Orders table" },
+          { "const": "logs",   "title": "Application logs" }
+        ]
+      }
+    }
+  },
+  "agents": [
+    {
+      "id": "calculator",
+      "description": "Performs basic arithmetic and owns calculation history.",
+      "tools": [
+        { "name": "calculator_add",            "elicitationMethod": null },
+        { "name": "calculator_subtract",       "elicitationMethod": null },
+        { "name": "calculator_multiply",       "elicitationMethod": null },
+        {
+          "name": "calculator_divide",
+          "elicitationMethod": "FORM",
+          "formFields":     ["confirm"],
+          "requiredFields": ["confirm"]
+        },
+        {
+          "name": "calculator_delete_history",
+          "elicitationMethod": "URL"
+        }
+      ]
+    }
+  ]
+}
