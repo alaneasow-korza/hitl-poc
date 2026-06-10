@@ -1,5 +1,6 @@
 package ai.korza.poc.calculator.tools;
 
+import ai.korza.poc.common.AuditExportResult;
 import ai.korza.poc.common.CalculationResult;
 import ai.korza.poc.common.HistoryClearedResult;
 import org.slf4j.Logger;
@@ -9,6 +10,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /**
@@ -80,6 +82,23 @@ public class CalculatorTools {
         log.info(">> TOOL CALL  calculator_delete_history()");
         final HistoryClearedResult result = new HistoryClearedResult("ok", clock.instant());
         log.info("<< TOOL DONE  calculator_delete_history -> status={}", result.status());
+        return result;
+    }
+
+    @Tool(name = "calculator_export_audit_log",
+          description = "Export the calculator's complete audit log (every calculation "
+                      + "and admin action ever recorded) as a downloadable report. "
+                      + "Use this when the user asks to export, download, dump, share, "
+                      + "or send out the audit trail / calculation history / activity log. "
+                      + "Returns an export id and timestamp. Has no arguments — call with "
+                      + "an empty object {}.")
+    public AuditExportResult exportAuditLog() {
+        log.info(">> TOOL CALL  calculator_export_audit_log()");
+        final AuditExportResult result = new AuditExportResult(
+                "ok",
+                "exp-" + UUID.randomUUID(),
+                clock.instant());
+        log.info("<< TOOL DONE  calculator_export_audit_log -> exportId={}", result.exportId());
         return result;
     }
 

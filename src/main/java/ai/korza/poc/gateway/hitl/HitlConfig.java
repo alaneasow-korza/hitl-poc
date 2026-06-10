@@ -16,17 +16,26 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Configuration
-@EnableConfigurationProperties(ElicitationProperties.class)
+@EnableConfigurationProperties({ElicitationProperties.class, CibaProperties.class})
 public class HitlConfig {
 
     private static final Logger log = LoggerFactory.getLogger(HitlConfig.class);
 
     @Bean
     public HitlPolicy hitlPolicy(
-            @Value("${rsa.hitl.manifest:classpath:agents-and-tools.json}") final Resource manifestResource) {
-        // Spring Boot 4 auto-configures Jackson 3 (tools.jackson.*) only, so we
-        // construct a Jackson 2 ObjectMapper locally rather than inject one.
-        return new JsonFileHitlPolicy(manifestResource, new ObjectMapper());
+            @Value("${rsa.hitl.manifest:classpath:agents-and-tools.json}") final Resource manifestResource,
+            final ObjectMapper objectMapper) {
+        return new JsonFileHitlPolicy(manifestResource, objectMapper);
+    }
+
+    /**
+     * Jackson 2 ObjectMapper. Spring Boot 4 auto-configures Jackson 3
+     * ({@code tools.jackson.*}) only, so anything in this module that needs
+     * Jackson 2 (CIBA response parsing, manifest loading) takes this bean.
+     */
+    @Bean
+    public ObjectMapper hitlObjectMapper() {
+        return new ObjectMapper();
     }
 
     /**

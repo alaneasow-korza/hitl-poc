@@ -1,0 +1,59 @@
+# Auth-channel "phone" app — runs separately from the gateway. Keycloak's
+# HTTP authentication-channel POSTs here when CIBA needs human action; we
+# render an approval page and POST the decision back to Keycloak.
+server:
+  # Native Keycloak on this Mac already owns :9090. Auth-channel moves to :9091.
+  port: 9091
+
+spring:
+  ai:
+    mcp:
+      server:
+        enabled: false
+      client:
+        enabled: false
+
+rsa:
+  hitl:
+    authchannel:
+      # Issuer URL Keycloak will appear at. Must match the realm URL the
+      # gateway's CibaProperties.issuer points at — the auth-channel uses this
+      # to POST the decision back to /protocol/openid-connect/ext/ciba/auth/callback.
+      # Real Keycloak (native install, not the Docker container) on :9090.
+      issuer: http://localhost:9090/realms/rsa-hitl
+      # Base URL the auth-channel logs to humans (and that shows up as the
+      # approval link). Browser hits this; Keycloak does not.
+      browser-base-url: http://localhost:9091
+      slack:
+        # Master switch. When false, BrowserOnlyChannel is the active
+        # NotificationChannel and Slack-related beans are not loaded.
+        enabled: ${SLACK_ENABLED:false}
+        # xoxb-... bot user OAuth token. Sourced from .env (gitignored) —
+        # never commit a real value here.
+        bot-token: ${SLACK_BOT_TOKEN:}
+        # App signing secret — used to verify X-Slack-Signature on every
+        # interactivity POST. Sourced from .env.
+        signing-secret: ${SLACK_SIGNING_SECRET:}
+        # Slack member ID to DM (e.g. U01ABC2DEF3). POC uses a single approver;
+        # production resolves this per-request from the CIBA login_hint.
+        recipient-user-id: ${SLACK_RECIPIENT_USER_ID:}
+        # Comma-separated allow-list of Slack member IDs permitted to act on
+        # the buttons. A click from anyone else is rejected.
+        allowed-approver-ids: ${SLACK_ALLOWED_APPROVERS:}
+        # Replay-window. Slack recommends 5 minutes.
+        signature-max-age: 5m
+        # UNSAFE bypass — when false, every incoming click is accepted
+        # without HMAC verification. The allow-list of Slack user IDs is
+        # still enforced. Use only when the Slack app's signing secret is
+        # in an unrecoverable mismatched state (e.g., new workspace where the
+        # admin-UI value doesn't match what Slack actually signs with) and
+        # the alternative is recreating the app. See README auth-posture gap.
+        # Default true (verification on).
+        signature-verification-enabled: ${SLACK_SIGNATURE_VERIFICATION_ENABLED:true}
+
+logging:
+  level:
+    ai.korza.poc.authchannel: INFO
+    # Spring Web request mapping logs are useful for confirming Keycloak's
+    # POST landed.
+    org.springframework.web: INFO

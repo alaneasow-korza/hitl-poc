@@ -79,11 +79,13 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <!--
-                    Three runnable mains share this module after the gateway split:
+                    Runnable mains in this module:
 
-                        mvn spring-boot:run@calculator   # backend MCP server on :9001/mcp
-                        mvn spring-boot:run@gateway      # HITL gateway on :8080/mcp (public)
-                        mvn spring-boot:run@client       # terminal REPL -> gateway
+                        mvn spring-boot:run@calculator    # backend MCP server on :9001/mcp
+                        mvn spring-boot:run@gateway       # HITL gateway on :8080/mcp (public)
+                        mvn spring-boot:run@gateway-stdio # gateway over stdio (for Claude Desktop)
+                        mvn spring-boot:run@authchannel   # Keycloak CIBA auth-channel "phone" on :9090
+                        mvn spring-boot:run@client        # terminal REPL -> gateway
 
                     Each execution sets <phase>none</phase> so it does NOT bind
                     to the default lifecycle — invoked explicitly via the
@@ -130,6 +132,19 @@
                             <mainClass>ai.korza.poc.gateway.GatewayStdioApplication</mainClass>
                             <profiles>
                                 <profile>gateway-stdio</profile>
+                            </profiles>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>authchannel</id>
+                        <phase>none</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>ai.korza.poc.authchannel.AuthChannelApplication</mainClass>
+                            <profiles>
+                                <profile>authchannel</profile>
                             </profiles>
                         </configuration>
                     </execution>

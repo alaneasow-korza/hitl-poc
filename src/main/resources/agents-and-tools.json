@@ -81,6 +81,10 @@
         {
           "name": "calculator_delete_history",
           "elicitationMethod": "URL"
+        },
+        {
+          "name": "calculator_export_audit_log",
+          "elicitationMethod": "CIBA"
         }
       ]
     }

@@ -457,15 +457,53 @@ These are deliberate scope cuts, not bugs. Each has a path to remove it.
   are not implemented.
 - **No identity binding.** A stub `userSub` is in the records but unused;
   approvals are not bound to authenticated users.
-- **No `BACKCHANNEL` (`-32042`) or `CIBA` providers** — both modeled in the
-  `ElicitationMethod` enum but not yet implemented. Adding either is a new
+- **No `BACKCHANNEL` (`-32042`) provider** — modeled in the
+  `ElicitationMethod` enum but not yet implemented. Adding it is a new
   `ApprovalProvider` impl; orchestrator and policy unchanged.
 - **Authentication to backends** is not implemented (the calculator needs
   none). Real connectors will require per-tenant OAuth tokens stored in the
   gateway.
+
+### Auth posture — honest gap (POC scope cut)
+
+The CIBA flow (Stage 7) proves the *wire protocol* end-to-end against a real
+Keycloak. **It does not yet implement the JWT-validation posture a production
+deployment would require.** Documented here so it's not mistaken for a
+"finished" state:
+
+| Place where a prod app would validate a JWT                       | What we do today                                                     |
+|-------------------------------------------------------------------|----------------------------------------------------------------------|
+| **Auth-channel** receiving Keycloak's channel POST                | Extract bearer string, store, echo back on `/callback`. **No signature/iss/aud/exp check.** Keycloak ends up validating it on the callback round-trip, but our app doesn't. |
+| **Gateway → calculator backend**                                  | No auth at all. CIBA-issued access token is logged in evidence then thrown away (L1 design: gate-only). |
+| **MCP client → gateway**                                          | No auth at all. Anyone reaching `:8080/mcp` can call tools.          |
+| **Auth-channel approval page** (`/approve/{id}`)                  | No login wall. Anyone with the link can click Approve.               |
+
+**Why we did it this way:** the POC is localhost-only, single-laptop, and the
+goal at this stage is to exercise the *flow shape* — gateway pauses, IdP
+delegates to channel, channel collects human decision, gateway resumes — not
+the production auth posture. Adding JWT validation at every hop would have
+expanded scope without illuminating the CIBA wire protocol.
+
+**What production would need on top of what's here:**
+1. **Auth-channel** — Spring Security `oauth2-resource-server` validating
+   Keycloak-issued JWTs against the realm's JWKS (signature, `iss`, `aud`,
+   `exp`).
+2. **Gateway → backend** — forward the CIBA-issued access token as `Bearer`;
+   backend validates the same way. Upgrades L1 ("gate-only") to L2
+   ("token-bound authorisation").
+3. **MCP client → gateway** — service-account JWT or per-tenant OAuth token
+   on the inbound MCP transport.
+4. **Approval page** — login wall before showing Approve buttons; verify the
+   logged-in `sub` matches the pending decision's `login_hint` (or is in an
+   allow-list).
+
+Each of (1)–(4) is a known, scoped task — none would change the CIBA flow's
+shape, only what's verified at each hop.
 - **Client elicitation support across MCP hosts varies.** As of this writing:
-  - Our terminal REPL → ✅ full FORM + URL support.
-  - MCP Inspector → ✅ full FORM + URL support.
+  - Our terminal REPL → ✅ full FORM + URL support (stdio handler).
+  - MCP Inspector → ✅ full FORM + URL support (native UI).
+  - **Goose Desktop** → ✅ full FORM + URL support over `streamable_http`
+    (see *Connecting Goose Desktop* below).
   - Claude Code (`claude` CLI) → ✅ declares elicitation, renders in
     interactive sessions; `-p` non-interactive mode auto-cancels (no TTY).
   - Claude Desktop main chat → ❌ doesn't declare elicitation capability in
@@ -475,6 +513,36 @@ These are deliberate scope cuts, not bugs. Each has a path to remove it.
 
 Our gateway is spec-compliant; it lights up automatically on any client that
 declares the capability.
+
+### Connecting Goose Desktop
+
+Goose's [Streamable HTTP](https://block.github.io/goose) extension is the
+simplest path — Goose connects to the running HTTP gateway directly, no
+subprocess.
+
+Add the following block to `~/.config/goose/config.yaml` under `extensions:`
+(restart Goose afterwards):
+
+```yaml
+  rsa-hitl-gateway:
+    enabled: true
+    type: streamable_http
+    name: rsa-hitl-gateway
+    description: HITL gateway for the calculator MCP backend.
+    uri: http://localhost:8080/mcp
+    envs: {}
+    env_keys: []
+    headers: {}
+    timeout: 1000
+    bundled: null
+    available_tools: []
+```
+
+> ⚠️ The field name is **`uri:` (not `url:`)** and **`headers: {}`** is
+> required — Goose silently drops malformed entries.
+
+Both backends (`./mvnw spring-boot:run@calculator` and `./mvnw spring-boot:run@gateway`)
+must be running before Goose launches.
 
 ---
 
@@ -486,9 +554,12 @@ declares the capability.
 | ✅ 2 | FORM elicitation, full field-type coverage, configurable timeouts |
 | ✅ 3 | URL elicitation, browser approval page, in-memory state |
 | ✅ 6 (early) | Gateway/backend split (proxy + HITL out of the backend) |
+| ✅ 7 (L1) | CIBA via real Keycloak — gate-only (token issued, logged, not forwarded) |
 | ⏭ 4 | MCP backchannel (`-32042`) + client retry |
 | ⏭ 5 | Durable state (Postgres) + sweeper + late-approval rejection + audit table |
-| ⏭ 7 | CIBA (OIDC client-initiated backchannel auth) via Keycloak |
+| ⏭ 7 (L2) | CIBA token-bound authorisation — gateway forwards bearer to backend |
+| ⏭ 8 | Slack `NotificationChannel` — Block Kit Approve/Decline via Slack push |
+| ⏭ 9 | JWT validation across all hops (closes the auth-posture gap above) |
 
 ---
 

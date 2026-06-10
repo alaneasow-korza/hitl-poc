@@ -18,6 +18,10 @@ public class ChatClientConfig {
               - Anything about clearing, wiping, resetting, erasing, purging, or
                 forgetting the calculator's history / log / past calculations →
                 call calculator_delete_history.
+              - Anything about exporting, downloading, dumping, sharing, or
+                sending out the audit log / activity report / calculation
+                history → call calculator_export_audit_log. This requires an
+                out-of-band manager approval (CIBA flow).
 
             Always prefer calling a tool over guessing the answer yourself when a
             tool's purpose matches the user's intent. Some tools require an
