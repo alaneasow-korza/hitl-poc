@@ -7,6 +7,7 @@ import ai.korza.poc.authchannel.service.KeycloakCallbackClient;
 import ai.korza.poc.authchannel.service.PendingDecisions;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,7 +15,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -75,19 +75,28 @@ public class SlackInteractionController {
         this.objectMapper = objectMapper;
     }
 
-    // No `consumes` here — when consumes is APPLICATION_FORM_URLENCODED_VALUE,
-    // Spring routes the body through FormHttpMessageConverter which parses to
-    // a MultiValueMap and (when bound to String) re-serialises with potentially
-    // different escaping/ordering. Slack signs the literal bytes it sent, so
-    // any re-serialisation breaks HMAC. Using @RequestBody byte[] forces
-    // ByteArrayHttpMessageConverter, which reads the raw HTTP body bytes
-    // unchanged. We decode to String once we have the exact bytes.
+    // Read the raw body from HttpServletRequest directly — NOT via @RequestBody.
+    //
+    // Why: when Content-Type is application/x-www-form-urlencoded and method
+    // is POST, Spring's ServletServerHttpRequest.getBody() re-builds the body
+    // from request.getParameterMap() instead of reading the input stream. The
+    // re-built bytes are not byte-identical to what Slack signed (we
+    // measured an 8-byte loss vs ngrok's captured body), so HMAC fails.
+    //
+    // SlackRawBodyFilter caches the raw bytes during filter execution; reading
+    // request.getInputStream() here returns those cached bytes, bypassing
+    // Spring's form-special-casing entirely.
     @PostMapping(value = "/interact", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> interact(
+            final HttpServletRequest request,
             @RequestHeader(name = "X-Slack-Signature", required = false) final String signature,
-            @RequestHeader(name = "X-Slack-Request-Timestamp", required = false) final String timestamp,
-            @RequestBody final byte[] rawBytes) {
+            @RequestHeader(name = "X-Slack-Request-Timestamp", required = false) final String timestamp)
+            throws IOException {
 
+        final byte[] rawBytes;
+        try (var in = request.getInputStream()) {
+            rawBytes = in.readAllBytes();
+        }
         final String rawBody = new String(rawBytes, StandardCharsets.UTF_8);
 
         if (!verifier.verify(timestamp, signature, rawBody)) {

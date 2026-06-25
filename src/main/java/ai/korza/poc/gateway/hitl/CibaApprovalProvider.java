@@ -53,15 +53,18 @@ public class CibaApprovalProvider implements ApprovalProvider {
     private final CibaProperties cibaProperties;
     private final ElicitationProperties elicitationProperties;
     private final Clock clock;
+    private final CibaJwtValidator jwtValidator;
 
     public CibaApprovalProvider(final KeycloakCibaClient keycloak,
                                 final CibaProperties cibaProperties,
                                 final ElicitationProperties elicitationProperties,
-                                final Clock clock) {
+                                final Clock clock,
+                                final CibaJwtValidator jwtValidator) {
         this.keycloak = keycloak;
         this.cibaProperties = cibaProperties;
         this.elicitationProperties = elicitationProperties;
         this.clock = clock;
+        this.jwtValidator = jwtValidator;
     }
 
     @Override
@@ -108,10 +111,21 @@ public class CibaApprovalProvider implements ApprovalProvider {
 
             switch (poll.outcome()) {
                 case GRANTED -> {
-                    log.info("<< ELICIT CIBA  {} -> GRANTED (auth_req_id={}, polls={})",
-                            context.toolName(), auth.authReqId(), attempt);
+                    final CibaJwtValidator.Result jwtResult = jwtValidator.validate(poll.accessToken());
+                    if (!jwtResult.valid()) {
+                        log.error("<< ELICIT CIBA  {} -> EXPIRED (Keycloak returned tokens but JWT validation failed: {})",
+                                context.toolName(), jwtResult.reason());
+                        return new ApprovalOutcome(ApprovalDecision.EXPIRED,
+                                Map.of("via", "ciba",
+                                       "authReqId", auth.authReqId(),
+                                       "reason", "token_validation_failed",
+                                       "cause", String.valueOf(jwtResult.reason())));
+                    }
+                    log.info("<< ELICIT CIBA  {} -> GRANTED (auth_req_id={}, polls={}, sub={})",
+                            context.toolName(), auth.authReqId(), attempt,
+                            safeSub(jwtResult));
                     return new ApprovalOutcome(ApprovalDecision.GRANTED,
-                            buildGrantedEvidence(auth.authReqId(), poll));
+                            buildGrantedEvidence(auth.authReqId(), poll, jwtResult));
                 }
                 case DENIED -> {
                     log.info("<< ELICIT CIBA  {} -> DECLINED (auth_req_id={}, polls={})",
@@ -201,7 +215,8 @@ public class CibaApprovalProvider implements ApprovalProvider {
     }
 
     private static Map<String, Object> buildGrantedEvidence(final String authReqId,
-                                                            final KeycloakCibaClient.TokenPollResult poll) {
+                                                            final KeycloakCibaClient.TokenPollResult poll,
+                                                            final CibaJwtValidator.Result jwtResult) {
         final Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("via", "ciba");
         evidence.put("authReqId", authReqId);
@@ -210,7 +225,20 @@ public class CibaApprovalProvider implements ApprovalProvider {
         // token into logs / audit dumps.
         evidence.put("hasAccessToken", poll.accessToken() != null);
         evidence.put("hasIdToken", poll.idToken() != null);
+        // JWT was signature- and claim-verified against Keycloak's JWKS.
+        evidence.put("jwtVerified", true);
+        final String sub = safeSub(jwtResult);
+        if (sub != null) {
+            evidence.put("verifiedSub", sub);
+        }
         return evidence;
+    }
+
+    private static String safeSub(final CibaJwtValidator.Result jwtResult) {
+        if (jwtResult == null || jwtResult.claims() == null) {
+            return null;
+        }
+        return jwtResult.claims().getSubject();
     }
 
     private static void sleep(final Duration interval) {

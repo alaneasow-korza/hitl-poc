@@ -7,10 +7,12 @@ explicitly approves, declines, or cancels — using the MCP spec's standard
 [elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
 mechanism.
 
-> **TL;DR:** Three Java processes. A backend exposes harmless tools; a gateway
-> in front of it proxies every call and enforces policy; a terminal client
-> renders approval prompts when the policy demands them. Run three `mvn`
-> commands, type a few prompts, watch the gateway gate.
+> **TL;DR:** A backend exposes harmless tools; a gateway in front of it
+> proxies every call and enforces policy; a terminal client renders approval
+> prompts when the policy demands them. Run a few `mvn` commands, type a few
+> prompts, watch the gateway gate. For low-effort flows (FORM, URL):
+> 3 processes. For the production-shape CIBA flow (Keycloak + Slack push):
+> 5 processes plus an ngrok tunnel — see *"Setting up CIBA"* near the end.
 
 ---
 
@@ -19,11 +21,17 @@ mechanism.
 - **The chokepoint product shape.** All MCP traffic goes through one gateway.
   Backends are unaware of HITL — they just expose tools. The gateway is the
   policy authority.
-- **Two elicitation modes from the MCP spec, side by side.**
-  - **FORM mode** — in-band confirmation form rendered in the client.
-  - **URL mode** — server-issued out-of-band approval URL the client opens in
-    the system browser; the gateway hosts the approval page and resumes the
-    tool call when the user clicks Approve.
+- **Three approval surfaces, side by side.**
+  - **FORM mode** (MCP elicitation) — in-band confirmation form rendered in the client.
+  - **URL mode** (MCP elicitation) — server-issued out-of-band approval URL
+    the client opens in the system browser; the gateway hosts the approval
+    page and resumes the tool call when the user clicks Approve.
+  - **CIBA mode** (OIDC Client-Initiated Backchannel Authentication) — fully
+    out-of-band approval via an enterprise IdP. Gateway calls Keycloak's
+    CIBA endpoints; a separate "auth-channel" app receives the request,
+    pushes a Slack DM to the approver, and reports the decision back. JWT
+    is verified against Keycloak's JWKS. Closest to the production shape an
+    enterprise deployment would use.
 - **Policy as data.** A small JSON manifest declares
   `(agentId, toolName) → elicitationMethod` plus reusable form fields. Adding
   a sensitive tool to an existing backend is a manifest edit, no code change.
@@ -48,18 +56,43 @@ mechanism.
    │                          Gateway   :8080                                │
    │           MCP server  +  MCP client  +  HITL policy registry            │
    │                  +  /approve/{id} approval controller                   │
-   └──────────────────────────────┬──────────────────────────────────────────┘
-                                  │  MCP  tools/call   (only after GRANTED)
-                                  ▼
-                  ┌────────────────────────────────────────┐
-                  │  Calculator backend   :9001            │
-                  │  pure tools, HITL-unaware              │
-                  └────────────────────────────────────────┘
+   │           +  CIBA client (Nimbus JWT validator + JWKS cache)            │
+   └────────────┬────────────────────────────────────────────┬───────────────┘
+                │  MCP  tools/call (after GRANTED)           │  CIBA initiate + poll
+                ▼                                            ▼
+  ┌─────────────────────────────────┐         ┌──────────────────────────────┐
+  │  Calculator backend   :9001     │         │  Keycloak  :9090             │
+  │  pure tools, HITL-unaware       │         │  IdP — CIBA endpoints + JWKS │
+  └─────────────────────────────────┘         └────────────┬─────────────────┘
+                                                           │  HTTP auth-channel SPI
+                                                           ▼
+                                            ┌──────────────────────────────┐
+                                            │  Auth-channel app   :9091    │
+                                            │  receives Keycloak POST →    │
+                                            │  posts Slack DM with link    │
+                                            │  /authentication-channel/*   │
+                                            └────────────┬─────────────────┘
+                                                         │  outbound DM (chat.postMessage)
+                                                         ▼
+                                                    Slack workspace
+                                                         │  push → approver's phone
+                                                         ▼
+                                                  Approver taps link
+                                                  Click → browser approval page
+                                                  Auth-channel POSTs SUCCEED
+                                                  back to Keycloak callback
+                                                  → Gateway poll picks up tokens
 ```
 
-Three processes. The gateway is the only HITL-aware piece. The calculator is
-a stand-in for any real backend MCP server (Notion / Slack / Jira / internal
-service — same wiring).
+Five processes in the CIBA configuration: REPL (client), Gateway, Calculator,
+Keycloak, Auth-channel — plus an ngrok tunnel if you wire Slack interactivity
+buttons. The basic FORM/URL flow uses only the first three.
+
+The Calculator is a stand-in for any real backend MCP server (Notion / Slack /
+Jira / internal service — same wiring). The Auth-channel is a stand-in for
+what an enterprise IdP would handle natively via its mobile authenticator app
+(Microsoft Authenticator / Okta Verify / PingID / Auth0 Guardian) — see
+`HITL-ARCHITECTURE.md` for the production-target framing.
 
 ---
 
@@ -306,20 +339,22 @@ for.
         "formFields":     ["confirm"],
         "requiredFields": ["confirm"] },
       { "name": "calculator_delete_history",
-        "elicitationMethod": "URL" }
+        "elicitationMethod": "URL" },
+      { "name": "calculator_export_audit_log",
+        "elicitationMethod": "CIBA" }
     ]
   }]
 }
 ```
 
-- `elicitationMethod`: one of `FORM`, `URL`, `BACKCHANNEL`*, `CIBA`*, or
+- `elicitationMethod`: one of `FORM`, `URL`, `CIBA`, `BACKCHANNEL`*, or
   `null` (no HITL).
 - `formFields`: subset of `formFieldCatalog` keys, in display order. Empty
   list = consent-only (no fields, just the Submit action).
 - `formSchema` (alternative to `formFields`): inline JSON Schema, used
   verbatim. Escape hatch for ad-hoc one-offs.
 
-*planned for Stage 4–7; not built yet.
+*`BACKCHANNEL` planned (MCP `-32042` retry pattern); not built yet.
 
 ### Server / timeouts: `src/main/resources/application-gateway.yaml`
 
@@ -350,6 +385,7 @@ timeouts are misaligned.
 | `spring-boot:run@calculator` | `calculator` | `CalculatorApplication` | 9001 (HTTP MCP) |
 | `spring-boot:run@gateway` | `gateway` | `GatewayApplication` | 8080 (HTTP MCP + /approve) |
 | `spring-boot:run@gateway-stdio` | `gateway-stdio` | `GatewayStdioApplication` | stdio (no port) — for clients that spawn MCP servers as subprocesses |
+| `spring-boot:run@authchannel` | `authchannel` | `AuthChannelApplication` | 9091 (HTTP — Keycloak CIBA channel + Slack interactivity) |
 | `spring-boot:run@client` | `client` | `ClientApplication` | — (terminal REPL) |
 
 ---
@@ -370,9 +406,14 @@ src/main/java/ai/korza/poc/
 │   ├── controller/ApprovalController.java   # GET/POST /approve/{id}
 │   ├── exception/                     # ApiError + GlobalExceptionHandler
 │   ├── hitl/                          # the HITL machinery
-│   │   ├── ApprovalProvider.java      # port (FORM, URL, …)
+│   │   ├── ApprovalProvider.java      # port (FORM, URL, CIBA, …)
 │   │   ├── FormApprovalProvider.java  # in-band form elicitation
 │   │   ├── UrlApprovalProvider.java   # out-of-band URL elicitation
+│   │   ├── CibaApprovalProvider.java  # OIDC CIBA — out-of-band via IdP
+│   │   ├── KeycloakCibaClient.java    # HTTP wrapper for Keycloak CIBA endpoints
+│   │   ├── CibaJwtValidator.java      # Nimbus JOSE+JWT — JWKS-cached JWT validation
+│   │   ├── CibaProperties.java        # CIBA config
+│   │   ├── CibaProtocolException.java
 │   │   ├── PendingApprovals.java      # in-memory state for in-flight URL approvals
 │   │   ├── HitlOrchestrator.java      # policy lookup + provider dispatch
 │   │   ├── HitlPolicy.java            # port
@@ -380,6 +421,26 @@ src/main/java/ai/korza/poc/
 │   │   ├── ElicitationProperties.java # bounded timeouts
 │   │   └── HitlConfig.java
 │   └── tool/                          # GatewayToolCallback{,Provider} — proxy + HITL gate
+│
+├── authchannel/               # Keycloak CIBA "phone" app (:9091) — only used in CIBA flow
+│   ├── AuthChannelApplication.java
+│   ├── config/                        # AuthChannelProperties, Clock/Jackson beans
+│   ├── controller/
+│   │   ├── AuthChannelController.java       # POST /authentication-channel (Keycloak) + browser /approve
+│   │   └── SlackInteractionController.java  # POST /authentication-channel/slack/interact
+│   ├── service/
+│   │   ├── PendingDecisions.java            # in-memory registry of CIBA pending entries
+│   │   └── KeycloakCallbackClient.java      # POSTs SUCCEED/CANCELLED back to Keycloak
+│   ├── notification/                        # NotificationChannel port + impls
+│   │   ├── NotificationChannel.java         # strategy port
+│   │   ├── BrowserOnlyChannel.java          # logs URL only (fallback)
+│   │   ├── SlackBotChannel.java             # posts Block Kit DM via chat.postMessage
+│   │   ├── SlackSignatureVerifier.java      # HMAC-SHA256 verification of Slack callbacks
+│   │   ├── SlackRawBodyFilter.java          # caches raw body to bypass Spring form-decoding
+│   │   ├── CachedBodyHttpServletRequest.java
+│   │   └── SlackProperties.java
+│   ├── dto/                                 # KeycloakChannelRequest, DecisionStatus
+│   └── exception/                           # ApiError + GlobalExceptionHandler
 │
 ├── client/                    # terminal REPL (LLM + MCP client)
 │   ├── ClientApplication.java
@@ -445,6 +506,224 @@ npx -y @modelcontextprotocol/inspector
 
 ---
 
+## Setting up CIBA (Keycloak + Slack + ngrok)
+
+This section walks through enabling the third elicitation mode — **OIDC CIBA**
+— end-to-end. With this, the tool `calculator_export_audit_log` (already in
+the manifest, flagged `CIBA`) becomes invocable: ask the REPL to "export the
+audit log", get a Slack DM on your phone, tap Approve, and the call resumes
+through the gateway to the backend.
+
+Skip this section if you only want the FORM/URL demo above.
+
+### What you'll have running
+
+In addition to the three processes (calculator, gateway, client) you already
+have, three new pieces:
+
+| Piece | Where | Role |
+|---|---|---|
+| Native Keycloak | port 9090 | OIDC IdP — CIBA endpoints, JWKS, user directory |
+| Auth-channel app | port 9091 | Receives Keycloak's HTTP-channel POST, dispatches Slack DM, captures decision |
+| ngrok tunnel | static domain → :9091 | Public HTTPS for Slack interactivity (optional — only if you want one-tap-in-Slack buttons) |
+
+Plus an outbound dependency:
+
+| Service | Used for |
+|---|---|
+| Slack workspace + custom app | Outbound DM with approval link; optional interactivity webhook |
+
+### Step 1 — Native Keycloak
+
+Download Keycloak 26.x from https://www.keycloak.org/downloads and extract
+it as a sibling directory:
+
+```bash
+# In /Users/alan/Desktop/POCs/RSA_HITL_FINAL/ (or wherever you keep this project)
+curl -L https://github.com/keycloak/keycloak/releases/download/26.6.3/keycloak-26.6.3.zip -o keycloak.zip
+unzip keycloak.zip
+```
+
+Add the CIBA HTTP-channel SPI configuration to `keycloak-26.6.3/conf/keycloak.conf`:
+
+```
+spi-ciba-auth-channel-provider=ciba-http-auth-channel
+spi-ciba-auth-channel-ciba-http-auth-channel-http-authentication-channel-uri=http://localhost:9091/authentication-channel
+http-access-log-enabled=true
+http-access-log-pattern=combined
+```
+
+Start Keycloak on port 9090:
+
+```bash
+cd keycloak-26.6.3
+bin/kc.sh start-dev --http-port 9090
+```
+
+Wait for `Listening on: http://0.0.0.0:9090` (~25s on first start). Open
+http://localhost:9090/admin and set the bootstrap admin password.
+
+### Step 2 — Realm, user, CIBA client
+
+In the Keycloak admin console:
+
+1. **Create realm**: top-left dropdown → *Create realm* → name `rsa-hitl`
+2. **Create user**: *Users* → *Add user* → username `approver`, email
+   `approver@rsa.dev`, Email verified ON → *Create*. Then *Credentials* tab
+   → *Set password* → uncheck *Temporary* → save. (The password content
+   isn't actually used in our CIBA flow — only `login_hint` matters.)
+3. **Create CIBA client**: *Clients* → *Create client* → *OpenID Connect*
+   → Client ID `rsa-hitl-gateway` → *Next* → toggle **Client authentication
+   ON** → uncheck *Standard flow*, *Direct access grants*, *Implicit*, and
+   *Service accounts roles* → check **OIDC CIBA Grant** → *Save*. Then
+   *Credentials* tab → copy the **Client secret** (you'll paste it in
+   step 4).
+
+Sanity-check that CIBA is advertised:
+
+```bash
+curl -s http://localhost:9090/realms/rsa-hitl/.well-known/openid-configuration \
+  | python3 -c "import json,sys;d=json.load(sys.stdin);print('CIBA endpoint:', d.get('backchannel_authentication_endpoint','(MISSING)'))"
+```
+
+Should print:
+```
+CIBA endpoint: http://localhost:9090/realms/rsa-hitl/protocol/openid-connect/ext/ciba/auth
+```
+
+### Step 3 — Slack app provisioning
+
+Create an app at https://api.slack.com/apps → *From scratch* → name
+`RSA-HITL Approvals`, pick your workspace.
+
+- **OAuth & Permissions → Bot Token Scopes**: add `chat:write` and
+  `im:write`
+- *Install to workspace* → copy the **Bot User OAuth Token** (`xoxb-...`)
+- **Basic Information → App Credentials**: copy the **Signing Secret**
+- In Slack itself: click your profile picture → ⋯ → *Copy member ID*
+  (looks like `U01ABC2DEF3`) — this is the approver's Slack user ID
+
+### Step 4 — Wire `.env` and the gateway YAML
+
+Edit the project root `.env` (gitignored) and add:
+
+```
+SLACK_ENABLED=true
+SLACK_BOT_TOKEN=xoxb-...                       # from step 3
+SLACK_SIGNING_SECRET=...                       # from step 3
+SLACK_RECIPIENT_USER_ID=U01ABC2DEF3            # from step 3
+SLACK_ALLOWED_APPROVERS=U01ABC2DEF3            # comma-separated allow-list
+```
+
+Edit `src/main/resources/application-gateway.yaml` and paste the Keycloak
+client secret into `rsa.hitl.ciba.client-secret`. The issuer is already
+pointed at `http://localhost:9090/realms/rsa-hitl`.
+
+### Step 5 — ngrok (optional — only for one-tap Slack buttons)
+
+If you want the Approve/Decline buttons *inside Slack* to work (vs just
+opening the approval link in a browser), Slack's interactivity webhook
+needs a public HTTPS URL pointing at the auth-channel:
+
+```bash
+brew install ngrok                              # if not installed
+ngrok config add-authtoken <your-token>         # one-time, free signup at ngrok.com
+ngrok http --domain=<your-static-domain> 9091   # static domain on free plan
+```
+
+In your Slack app: **Interactivity & Shortcuts** → ON → *Request URL* =
+`https://<ngrok-domain>/authentication-channel/slack/interact` → *Save*.
+
+If you skip this step, the Slack DM still arrives with the binding text +
+a fallback link the approver can click to open the browser approval page.
+
+### Step 6 — Run all five processes
+
+In separate terminals (in order):
+
+```bash
+# Terminal A — Keycloak (already running from step 1)
+
+# Terminal B — Calculator backend (must be up before the gateway starts)
+./mvnw spring-boot:run@calculator
+
+# Terminal C — Auth-channel (must be up before Keycloak POSTs to it)
+./mvnw spring-boot:run@authchannel
+
+# Terminal D — Gateway (loads JWKS from Keycloak at startup)
+./mvnw spring-boot:run@gateway
+
+# Terminal E — ngrok (only if you want one-tap Slack buttons)
+ngrok http --domain=<your-static-domain> 9091
+
+# Terminal F — REPL client
+./mvnw spring-boot:run@client
+```
+
+In Terminal D (gateway) you should see at startup:
+
+```
+HitlOrchestrator wired with providers: [FORM, URL, CIBA]
+CibaJwtValidator wired with JWKS URI: http://localhost:9090/realms/rsa-hitl/protocol/openid-connect/certs
+Gateway registered tool: calculator_export_audit_log
+```
+
+### Step 7 — Drive the CIBA flow
+
+In the REPL:
+
+```
+you> export the audit log
+```
+
+Expected log sequence:
+
+- **Gateway (D)**: `>> ELICIT CIBA  calculator_export_audit_log ... binding="approve_calculator_export_audit_log"`
+- **Gateway (D)**: `>> CIBA AUTH    POST http://localhost:9090/realms/rsa-hitl/.../auth ...` then `<< CIBA AUTH    auth_req_id=...`
+- **Auth-channel (C)**: `=== APPROVAL REQUIRED ===` banner with binding + Slack recipient
+- **Auth-channel (C)**: `>> SLACK DM     posted to U01ABC2DEF3 for pending <uuid>`
+- **Your phone**: Slack DM — "🔔 Approval Required" with Approve / Decline buttons + fallback link
+
+Tap **✅ Approve** in Slack (or open the link and click Approve in the browser):
+
+- **Auth-channel (C)**: `<< SLACK CLICK  user=U01... decision=SUCCEED ...` then `>> KC CALLBACK  POST .../auth/callback`
+- **Gateway (D)** (next 5-second poll): `<< ELICIT CIBA  calculator_export_audit_log -> GRANTED (sub=...)`
+- **Gateway (D)**: `Gateway forwarding calculator_export_audit_log to backend`
+- **Calculator (B)**: `>> TOOL CALL  calculator_export_audit_log()` then `<< TOOL DONE  ... exportId=exp-<uuid>`
+- **REPL (F)**: LLM wrap-up — "Audit log exported, id is exp-..."
+
+### Troubleshooting
+
+- **`invalid_binding_message` from Keycloak** — Keycloak enforces a strict
+  binding-message rule (max 50 chars, only `[a-zA-Z0-9_.-]`). The gateway's
+  `CibaApprovalProvider.sanitizeBindingMessage` already handles this; you
+  shouldn't hit it unless you change the binding format.
+- **`server_error: Unexpected response from authentication device`** —
+  Keycloak's HTTP channel SPI requires **`201 Created`** from the
+  auth-channel, not `200 OK`. `AuthChannelController.receive` returns 201;
+  this should never fire unless that code regresses.
+- **Slack signature verification fails with "HMAC mismatch"** — usually one
+  of: (a) the signing secret in `.env` differs from what Slack has, or
+  (b) the request body was decoded/re-encoded before HMAC. The
+  `SlackRawBodyFilter` + `CachedBodyHttpServletRequest` pipeline guards
+  against (b); if you still hit (a), regenerate the secret in Slack's
+  *Basic Information* page and update `.env`.
+- **Slack DM arrives but tapping the in-message button does nothing** —
+  Slack interactivity needs the public ngrok URL configured in the app's
+  *Interactivity & Shortcuts* page. Verify it matches the running ngrok
+  tunnel. If interactivity is unavailable, the fallback browser link in
+  the DM still works.
+
+### Related documents
+
+- `HITL-ARCHITECTURE.md` — production-target HITL design (gateway pipeline,
+  IdP responsibilities, comparison of in-band vs out-of-band approval)
+- `SEQUENCE.md` — full token-by-token sequence diagram for our CIBA flow
+- `CIBA-REVAMP-FLOW.md` — proposed simpler alternative using Authorization
+  Code Flow + a Keycloak-protected approval page (no CIBA, no auth-channel)
+
+---
+
 ## Known limitations
 
 These are deliberate scope cuts, not bugs. Each has a path to remove it.
@@ -474,6 +753,7 @@ deployment would require.** Documented here so it's not mistaken for a
 | Place where a prod app would validate a JWT                       | What we do today                                                     |
 |-------------------------------------------------------------------|----------------------------------------------------------------------|
 | **Auth-channel** receiving Keycloak's channel POST                | Extract bearer string, store, echo back on `/callback`. **No signature/iss/aud/exp check.** Keycloak ends up validating it on the callback round-trip, but our app doesn't. |
+| **Gateway** receiving the CIBA `access_token` from Keycloak       | **✅ Verified** — Nimbus JOSE+JWT validates signature against the realm's JWKS, plus `iss`, `exp`, and `azp == client_id`. Invalid tokens flip GRANTED to EXPIRED. |
 | **Gateway → calculator backend**                                  | No auth at all. CIBA-issued access token is logged in evidence then thrown away (L1 design: gate-only). |
 | **MCP client → gateway**                                          | No auth at all. Anyone reaching `:8080/mcp` can call tools.          |
 | **Auth-channel approval page** (`/approve/{id}`)                  | No login wall. Anyone with the link can click Approve.               |
@@ -554,12 +834,13 @@ must be running before Goose launches.
 | ✅ 2 | FORM elicitation, full field-type coverage, configurable timeouts |
 | ✅ 3 | URL elicitation, browser approval page, in-memory state |
 | ✅ 6 (early) | Gateway/backend split (proxy + HITL out of the backend) |
-| ✅ 7 (L1) | CIBA via real Keycloak — gate-only (token issued, logged, not forwarded) |
+| ✅ 7 (L1) | CIBA via real Keycloak — gate-only (token issued, validated, not forwarded) |
+| ✅ 8 | Slack `NotificationChannel` — Block Kit Approve/Decline via Slack push + interactivity webhook with HMAC verification |
+| ✅ 9a | Gateway-side JWT validation against Keycloak's JWKS (signature, `iss`, `exp`, `azp`) |
 | ⏭ 4 | MCP backchannel (`-32042`) + client retry |
 | ⏭ 5 | Durable state (Postgres) + sweeper + late-approval rejection + audit table |
-| ⏭ 7 (L2) | CIBA token-bound authorisation — gateway forwards bearer to backend |
-| ⏭ 8 | Slack `NotificationChannel` — Block Kit Approve/Decline via Slack push |
-| ⏭ 9 | JWT validation across all hops (closes the auth-posture gap above) |
+| ⏭ 7 (L2) | CIBA token-bound authorisation — gateway forwards verified identity downstream |
+| ⏭ 9b | Identity-binding tightening: per-tool approver resolution, login_hint↔Slack-user mapping, allow-list per binding |
 
 ---
 

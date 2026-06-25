@@ -5,14 +5,14 @@ GitHub renders the mermaid diagram natively.
 
 ## Actors and what credentials they hold
 
-| Actor             | Holds                                                                   | Does not hold                          |
-|-------------------|-------------------------------------------------------------------------|----------------------------------------|
-| **User (REPL)**   | nothing                                                                 | knows nothing about Keycloak / Slack   |
+| Actor             | Holds                                                                  | Does not hold                          |
+|-------------------|------------------------------------------------------------------------|----------------------------------------|
+| **User (REPL)**   | nothing                                                                | knows nothing about Keycloak / Slack   |
 | **Gateway**       | `client_id` + `client_secret` for the `rsa-hitl-gateway` Keycloak client; cached JWKS (Keycloak's public keys) for local JWT verification | no human credentials                   |
-| **Keycloak**      | the user database + signing keys for all tokens it issues               | nothing about MCP or the tool call     |
-| **Auth-channel**  | Slack bot token (outbound only)                                         | no Keycloak credentials of its own — only echoes the channel-bearer Keycloak gives it |
-| **Slack**         | the bot token's permission to DM                                        | no Keycloak credentials                |
-| **Approver**      | a logged-in Slack session + browser                                     | no token material                      |
+| **Keycloak**      | the user database + signing keys for all tokens it issues              | nothing about MCP or the tool call     |
+| **Auth-channel**  | Slack bot token (outbound only)                                        | no Keycloak credentials of its own — only echoes the channel-bearer Keycloak gives it |
+| **Slack**         | the bot token's permission to DM                                       | no Keycloak credentials                |
+| **Approver**      | a logged-in Slack session + browser                                    | no token material                      |
 | **Calculator (backend)** | trusts the gateway-set actor headers (private network boundary)  | no Keycloak credentials, no JWT validation, no Slack code |
 
 ## All tokens that appear, ranked by lifetime

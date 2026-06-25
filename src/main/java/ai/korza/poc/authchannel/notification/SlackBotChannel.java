@@ -100,13 +100,12 @@ public class SlackBotChannel implements NotificationChannel {
     }
 
     private Map<String, Object> buildPayload(final NotificationRequest request) {
-        // Notification-only payload. The Slack interactivity buttons were
-        // removed because Slack's webhook-signing state for this workspace
-        // is in a mismatch that prevents HMAC verification (see README).
-        // The approver opens the link in a browser and confirms via the
-        // existing /approve/{id} page, so identity binding still happens on
-        // our side. Once the Slack app is recreated and signing aligns,
-        // restoring the buttons is a one-block diff.
+        // Block Kit with Approve / Decline action buttons + a fallback link
+        // in a context block. SlackRawBodyFilter ensures the interactivity
+        // POST body reaches our HMAC verifier byte-identical to what Slack
+        // signed; without that filter Spring's form-content handling drops
+        // bytes and signature verification fails.
+        final String pendingId = request.pendingId().toString();
         return Map.of(
                 "channel", properties.recipientUserId(),
                 "text", "Approval required: " + request.bindingMessage(),
@@ -118,9 +117,25 @@ public class SlackBotChannel implements NotificationChannel {
                         Map.of("type", "section", "fields", List.of(
                                 Map.of("type", "mrkdwn", "text", "*Binding*\n`" + request.bindingMessage() + "`"),
                                 Map.of("type", "mrkdwn", "text", "*Approver*\n" + request.loginHint()))),
-                        Map.of("type", "section", "text", Map.of(
-                                "type", "mrkdwn",
-                                "text", "<" + request.approvalUrl() + "|👉 Open approval page>"))
+                        Map.of("type", "actions", "block_id", "rsa-hitl-decision", "elements", List.of(
+                                Map.of(
+                                        "type", "button",
+                                        "action_id", "approve",
+                                        "value", pendingId,
+                                        "style", "primary",
+                                        "text", Map.of("type", "plain_text", "text", "✅ Approve", "emoji", true)
+                                ),
+                                Map.of(
+                                        "type", "button",
+                                        "action_id", "decline",
+                                        "value", pendingId,
+                                        "style", "danger",
+                                        "text", Map.of("type", "plain_text", "text", "❌ Decline", "emoji", true)
+                                )
+                        )),
+                        Map.of("type", "context", "elements", List.of(
+                                Map.of("type", "mrkdwn",
+                                        "text", "Or open in browser: <" + request.approvalUrl() + "|approval page>")))
                 )
         );
     }

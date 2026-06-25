@@ -1,6 +1,9 @@
 package ai.korza.poc.gateway.hitl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.proc.SecurityContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,6 +12,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.Resource;
 
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,6 +90,28 @@ public class HitlConfig {
                     sdkServerTimeout, properties.effectiveTimeout());
         }
         return new ElicitationLogger();
+    }
+
+    /**
+     * JWKS-backed JWT validator for Keycloak-issued access tokens. The JWKS
+     * URI is derived from {@link CibaProperties#issuer()} per OIDC
+     * convention ({@code <issuer>/protocol/openid-connect/certs}).
+     */
+    @Bean
+    public CibaJwtValidator cibaJwtValidator(final CibaProperties properties) {
+        final String jwksUri = properties.issuer() + "/protocol/openid-connect/certs";
+        final URL jwksUrl;
+        try {
+            jwksUrl = new URL(jwksUri);
+        } catch (MalformedURLException e) {
+            throw new IllegalStateException("Invalid JWKS URI: " + jwksUri, e);
+        }
+        final JWKSource<SecurityContext> source = JWKSourceBuilder
+                .create(jwksUrl)
+                .retrying(true)
+                .build();
+        log.info("CibaJwtValidator wired with JWKS URI: {}", jwksUri);
+        return new CibaJwtValidator(source, properties.issuer(), properties.clientId());
     }
 
     /** Marker bean — used only to ensure the timeout log fires at startup. */
